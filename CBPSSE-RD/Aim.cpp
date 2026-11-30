@@ -19,6 +19,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstring>
@@ -99,6 +100,7 @@ namespace
 		unsigned locks = 0, releases = 0;
 		float rotDevMax = 0.0f, posDevMax = 0.0f, scaleDevMax = 0.0f;
 		float baseScaleMin = 1e9f, baseScaleMax = -1e9f;   // the tip's "animation" scale this window
+		unsigned relaid = 0;                               // the player: re-laid after his own animation update (Relay)
 		ULONGLONG since = 0;
 		int lines = 0;
 	};
@@ -591,6 +593,128 @@ namespace
 	}
 }
 
+namespace
+{
+	// basileus8742's report (2026-11-30, 1.2.37, [UAP] Leito - Doggy): with the PLAYER as the man the aimed shaft
+	// snapped back to the animation's straight pose on random frames - all the time at ~157 fps, less at 60, never with
+	// two NPCs - while the log held one lock, corrected every frame. The aim is laid on once a frame from the frame hook;
+	// the player's animation runs on its own schedule (PlayerCharacter has its own UpdateAnimation, vtable slot 0x9F:
+	// table rva 256C938 -> D61DD0 on AE 1.11.240, measured from the exe + the address library 11-30, where Actor's read
+	// back the +25683B0 -> C67750 BoneOffsets measured) and on those frames keyed the chain AFTER us, before the draw.
+	// So the player's last correction is laid on again right after his animation update, and the pose that update keyed
+	// is kept as the animation's for the next frame pass (it would otherwise find our own write there and keep an old
+	// base). NPCs keep the frame pass alone: none flickered, and their updates run off the main thread.
+	struct Relay
+	{
+		bool on = false;
+		UInt32 id = 0;
+		NiAVObject* root = nullptr;                   // the 3D the snapshot belongs to
+		std::vector<NiMatrix43> rot, baseRot;        // per joint but the tip: ours, and the animation's
+		std::vector<NiPoint3> pos, basePos;          // per joint after the root
+		std::vector<float> scale, baseScale;         // per node
+		bool fresh = false;                          // base* holds a pose his update keyed after the last frame pass
+		unsigned relaid = 0;                         // since the last frame pass took it
+	};
+	std::mutex relayLock;
+	Relay relay;
+	using AnimFn = void(RE::Actor*, float);
+	std::atomic<AnimFn*> playerAnimate{ nullptr };
+	bool relayHookTried = false;
+	const UInt32 kPlayerId = 0x14;
+
+	// the chain as his update left it -> the animation's pose where it differs from ours, then ours laid back on. No
+	// C++ objects here: a fault while his 3D changes skips this update (A-51's rule)
+	bool RelayOnto(NiAVObject* const* nodes, size_t n, Relay& r)
+	{
+		__try {
+			bool keyed = false;
+			for (size_t i = 0; i + 1 < n; i++) {
+				const NiMatrix43& cur = G::Local(nodes[i]).rot;
+				if (RotDev(cur, r.rot[i]) > kRotNear) {
+					r.baseRot[i] = cur;
+					keyed = true;
+				}
+			}
+			for (size_t k = 1; k < n; k++) {
+				const NiPoint3& cur = G::Local(nodes[k]).pos;
+				if (PosDev(cur, r.pos[k - 1]) > kPosNear) {
+					r.basePos[k - 1] = cur;
+					keyed = true;
+				}
+			}
+			for (size_t i = 0; i < n; i++) {
+				const float cur = G::Local(nodes[i]).scale;
+				if (std::fabs(cur - r.scale[i]) > kScaleNear) {
+					r.baseScale[i] = cur;
+					keyed = true;
+				}
+			}
+			if (!keyed)
+				return true;                          // his update did not touch the chain: ours is still there
+			for (size_t i = 0; i + 1 < n; i++)
+				G::Local(nodes[i]).rot = r.rot[i];
+			for (size_t k = 1; k < n; k++)
+				G::Local(nodes[k]).pos = r.pos[k - 1];
+			for (size_t i = 0; i < n; i++)
+				G::Local(nodes[i]).scale = r.scale[i];
+			UpdateWorldFrom(nodes[0], G::World(G::Parent(nodes[0])));
+			r.fresh = true;
+			r.relaid++;
+			return true;
+		} __except (1) {
+			return false;
+		}
+	}
+
+	void PlayerAnimated(RE::Actor* a_this, float a_delta)
+	{
+		if (AnimFn* original = playerAnimate.load(std::memory_order_acquire))
+			original(a_this, a_delta);
+		if (!a_this)
+			return;
+		std::lock_guard<std::mutex> guard(relayLock);
+		if (!relay.on || a_this->formID != relay.id || G::Root(a_this) != relay.root)
+			return;
+		std::vector<NiAVObject*> nodes;
+		const size_t n = relay.scale.size();
+		if (!FindChain(a_this, nodes) || nodes.size() != n || n < 2 || relay.rot.size() != n - 1 ||
+			relay.pos.size() != n - 1 || relay.baseRot.size() != n - 1 || relay.basePos.size() != n - 1 ||
+			relay.baseScale.size() != n)
+			return;
+		if (!RelayOnto(nodes.data(), n, relay))
+			relay.on = false;                         // his 3D was changing: the next frame pass snapshots afresh
+	}
+
+	// on the first frame the player is in the scan: his class's animation slot, only where it was measured (or where
+	// another plugin already chained it to live code); anywhere else the frame pass stays alone, as before
+	void InstallRelay(Actor* player)
+	{
+		relayHookTried = true;
+		const std::uintptr_t base = REL::Module::get().base();
+		const std::uintptr_t table = *reinterpret_cast<std::uintptr_t*>(player);
+		AnimFn** slot = reinterpret_cast<AnimFn**>(table + 0x9F * sizeof(void*));
+		const std::uintptr_t now = reinterpret_cast<std::uintptr_t>(*slot);
+		bool chained = false;
+		if (table - base == 0x256C938 && now - base != 0xD61DD0) {
+			MEMORY_BASIC_INFORMATION info{};
+			constexpr DWORD kExec = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+			chained = VirtualQuery(reinterpret_cast<const void*>(now), &info, sizeof(info)) && info.State == MEM_COMMIT &&
+				(info.Protect & kExec) && !(info.Protect & PAGE_GUARD);
+		}
+		if (table - base != 0x256C938 || (now - base != 0xD61DD0 && !chained)) {
+			Note("aim|relay|no", "[aim] the player's class table (+%llX) or its animation slot (+%llX) is not as measured on "
+				"AE 1.11.240: his correction is laid on once a frame only (it may flicker at high frame rates)\n",
+				(unsigned long long)(table - base), (unsigned long long)(now - base));
+			return;
+		}
+		playerAnimate.store(*slot, std::memory_order_release);
+		REL::Relocation<std::uintptr_t> vtbl{ table };
+		vtbl.write_vfunc(0x9F, &PlayerAnimated);
+		Note("aim|relay|yes", "[aim] the player's correction is laid on again after his own animation update (table +%llX, "
+			"slot 0x9F%s)\n", (unsigned long long)(table - base), chained ? ", chained after another plugin's hook" : "");
+	}
+}
+
 void LoadAimConfig(INIReader& reader)
 {
 	enabled = reader.GetBoolean("Aim", "enabled", false);
@@ -678,6 +802,12 @@ void ResetAims()
 	gripPartners.clear();
 	openings.clear();
 	shafts.clear();
+	{
+		std::lock_guard<std::mutex> r(relayLock);
+		relay.on = false;
+		relay.fresh = false;
+		relay.relaid = 0;
+	}
 	std::lock_guard<std::mutex> l(busyLock);
 	busy.clear();
 	busyAt = 0;
@@ -787,6 +917,22 @@ void UpdateAims()
 		// of our own output for the animation's pose stacks the shape and the turns on themselves every frame.
 		h.baseRot.resize(n - 1);
 		h.basePos.resize(n - 1);
+		if (a->formID == kPlayerId) {
+			if (!relayHookTried)
+				InstallRelay(a);
+			// his own update keyed the chain after the last pass and Relay laid ours back on: what it keyed is the
+			// animation's pose (what the loops below find is our write, which they rightly do not take)
+			std::lock_guard<std::mutex> guard(relayLock);
+			if (relay.on && relay.fresh && relay.root == G::Root(a) && relay.baseRot.size() == n - 1 &&
+				relay.basePos.size() == n - 1 && relay.baseScale.size() == n) {
+				h.baseRot = relay.baseRot;
+				h.basePos = relay.basePos;
+				h.baseScale = relay.baseScale;
+			}
+			h.flap.relaid += relay.relaid;
+			relay.relaid = 0;
+			relay.fresh = false;
+		}
 		bool keyed = false;
 		Flap& fl = h.flap;
 		fl.frames++;
@@ -1076,9 +1222,9 @@ void UpdateAims()
 					_snprintf_s(key, sizeof(key), _TRUNCATE, "aim|flap|%08X|%d", a->formID, fl.lines++);
 					Note(key, "[aim] %08X flap: %u frames; not as we left it: turns %u (%u near, worst %.5f), offsets %u "
 						"(%u near, worst %.4f), scales %u (%u near, worst %.5f); tip scale taken %.4f .. %.4f; locks %u, "
-						"releases %u\n", a->formID, fl.frames, fl.rotMoved, fl.rotNear, fl.rotDevMax, fl.posMoved,
-						fl.posNear, fl.posDevMax, fl.scaleMoved, fl.scaleNear, fl.scaleDevMax, fl.baseScaleMin,
-						fl.baseScaleMax, fl.locks, fl.releases);
+						"releases %u; re-laid after his own animation %u\n", a->formID, fl.frames, fl.rotMoved, fl.rotNear,
+						fl.rotDevMax, fl.posMoved, fl.posNear, fl.posDevMax, fl.scaleMoved, fl.scaleNear, fl.scaleDevMax,
+						fl.baseScaleMin, fl.baseScaleMax, fl.locks, fl.releases, fl.relaid);
 				}
 				const int lines = fl.lines;
 				fl = Flap{};
@@ -1250,6 +1396,27 @@ void UpdateAims()
 			}
 		}
 		it = held.erase(it);                           // unloaded: its next skeleton is a fresh one
+	}
+
+	// the player's correction as just written, for Relay to lay on again after his own animation update
+	if (playerAnimate.load(std::memory_order_acquire)) {
+		std::lock_guard<std::mutex> guard(relayLock);
+		auto it = held.find(kPlayerId);
+		Actor* p = it != held.end() && it->second.wrote ? G::LookupActor(kPlayerId) : nullptr;
+		NiAVObject* root = p && !G::Deleted(p) ? G::Root(p) : nullptr;
+		relay.on = root != nullptr;
+		if (relay.on) {
+			const Held& h = it->second;
+			relay.id = kPlayerId;
+			relay.root = root;
+			relay.rot = h.wroteRot;
+			relay.pos = h.wrotePos;
+			relay.scale = h.wroteScale;
+			relay.baseRot = h.baseRot;
+			relay.basePos = h.basePos;
+			relay.baseScale = h.baseScale;
+			relay.fresh = false;
+		}
 	}
 }
 
