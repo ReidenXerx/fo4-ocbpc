@@ -6,6 +6,7 @@
 #include "Bones.h"
 #include "CollisionHub.h"
 #include "Game.h"
+#include "Hook.h"
 
 #include <windows.h>
 
@@ -571,26 +572,22 @@ namespace
 	void InstallHook(Actor* npc)
 	{
 		hookTried = true;
+		// 1.2.39: every runtime, by Address Library id (Hook::CheckSlot); 1.2.35-1.2.38 knew only AE 1.11.240's addresses,
+		// so on 1.10.163 Ilham's offsets were laid on once a frame and lost to her animation (lilalien26845, 12-05)
 		const std::uintptr_t base = REL::Module::get().base();
 		const std::uintptr_t table = *reinterpret_cast<std::uintptr_t*>(npc);
-		AnimFn** slot = reinterpret_cast<AnimFn**>(table + 0x9F * sizeof(void*));
-		const std::uintptr_t now = reinterpret_cast<std::uintptr_t>(*slot);
-		bool chained = false;
-		if (table - base == 0x25683B0 && now - base != 0xC67750) {   // another plugin hooked it first (weapon-mods does)
-			MEMORY_BASIC_INFORMATION info{};
-			constexpr DWORD kExec = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-			chained = VirtualQuery(reinterpret_cast<const void*>(now), &info, sizeof(info)) && info.State == MEM_COMMIT &&
-				(info.Protect & kExec) && !(info.Protect & PAGE_GUARD);
-		}
-		if (table - base != 0x25683B0 || (now - base != 0xC67750 && !chained)) {
-			Note("offsets|hook|no", "[offsets] the NPC class table (+%llX) or its animation slot (+%llX) is not as measured on AE "
-				"1.11.240: offsets are laid on once a frame only (they may lag the animation)\n",
-				(unsigned long long)(table - base), (unsigned long long)(now - base));
+		AnimFn** slot = reinterpret_cast<AnimFn**>(table + Hook::kUpdateAnimation * sizeof(void*));
+		std::string why;
+		const Hook::Slot check = Hook::CheckSlot(table, Hook::kUpdateAnimation, Hook::kActorTable, Hook::kActorAnimate, why);
+		const bool chained = check == Hook::Slot::kChained;
+		if (check == Hook::Slot::kNo) {
+			Note("offsets|hook|no", "[offsets] the NPC animation update is not hooked on Fallout 4 %s (%s): offsets are laid on "
+				"once a frame only (they may lag the animation)\n", REL::Module::get().version().string().c_str(), why.c_str());
 			return;
 		}
 		animate.store(*slot, std::memory_order_release);
 		REL::Relocation<std::uintptr_t> vtbl{ table };
-		vtbl.write_vfunc(0x9F, &Animated);
+		vtbl.write_vfunc(Hook::kUpdateAnimation, &Animated);
 		Note("offsets|hook|yes", "[offsets] offsets follow each NPC's animation update (Actor table +%llX, slot 0x9F%s)\n",
 			(unsigned long long)(table - base), chained ? ", chained after another plugin's hook" : "");
 	}

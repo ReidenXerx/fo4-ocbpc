@@ -28,6 +28,30 @@ namespace Hook
 	std::uintptr_t WriteCall(std::uintptr_t a_site, std::uintptr_t a_fn);
 
 	bool InstallFrame();   // UpdateActors once per frame (the classic ProcessEventQueue_Internal detour)
+
+	// A live object's class table and one of its slots, checked before that slot is hooked: the table must be the one
+	// `a_tableId` resolves to on this runtime, and the slot must hold the function `a_fnId` resolves to (kOwn), or live
+	// executable code another plugin chained in front of it (kChained). Where the function has no id for the runtime
+	// (1.10.163: the AE-era ids have no OG twin) a slot inside the game's own executable code counts as its own.
+	// kNo, with why in `a_why`, anywhere else.
+	enum class Slot
+	{
+		kNo,
+		kOwn,
+		kChained
+	};
+	[[nodiscard]] Slot CheckSlot(std::uintptr_t a_table, std::size_t a_slot, const IdPair& a_tableId, const IdPair& a_fnId,
+		std::string& a_why);
+
+	// Actor / PlayerCharacter: the class table and the UpdateAnimation (slot 0x9F) each runtime holds. Vtable ids are one
+	// number in both Address Library families (1.10.163 2D3F3B8 / 2D438E8; 1.11.240 25683B0 / 256C938; 1.11.221
+	// 25602C0 / 2564848; 1.10.984 2365540 / 2369AD8); the functions are AE-era ids only (240 C67750 / D61DD0, 221
+	// C673C0, 984 BE1780 / CDBDA0), measured from the .bin files 2026-12-05.
+	inline constexpr std::size_t kUpdateAnimation = 0x9F;
+	inline constexpr IdPair kActorTable{ 1455516, 1455516 };
+	inline constexpr IdPair kActorAnimate{ 0, 2229769 };
+	inline constexpr IdPair kPlayerTable{ 1400465, 1400465 };
+	inline constexpr IdPair kPlayerAnimate{ 0, 2233005 };
 }
 
 namespace Layout

@@ -11,6 +11,8 @@
 #include "Hook.h"
 #include "CodeGuard.h"
 
+#include <windows.h>
+
 void UpdateActors();
 
 namespace
@@ -162,6 +164,46 @@ namespace Hook
 		std::size_t a_expected)
 	{
 		return Find(a_owner, a_target, a_what, a_expected);
+	}
+
+	Slot CheckSlot(std::uintptr_t a_table, std::size_t a_slot, const IdPair& a_tableId, const IdPair& a_fnId,
+		std::string& a_why)
+	{
+		const std::uintptr_t base = REL::Module::get().base();
+		const auto table = Resolve(a_tableId);
+		if (!table) {
+			a_why = "the class table has no id on this runtime";
+			return Slot::kNo;
+		}
+		if (*table != a_table) {
+			a_why = std::format("the object's table +{:X} is not the class's +{:X}", a_table - base, *table - base);
+			return Slot::kNo;
+		}
+		const std::uintptr_t now = *reinterpret_cast<const std::uintptr_t*>(a_table + a_slot * sizeof(void*));
+		MEMORY_BASIC_INFORMATION info{};
+		constexpr DWORD kExec = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+		const bool live = VirtualQuery(reinterpret_cast<const void*>(now), &info, sizeof(info)) && info.State == MEM_COMMIT &&
+			(info.Protect & kExec) && !(info.Protect & PAGE_GUARD);
+		const auto text = REL::Module::get().segment(REL::Segment::text);
+		const bool inGame = now >= text.address() && now < text.address() + text.size();
+		if (const auto fn = Resolve(a_fnId)) {
+			if (now == *fn)
+				return Slot::kOwn;
+			if (live && !inGame)
+				return Slot::kChained;
+			a_why = std::format("slot {:X} holds +{:X}, not the measured +{:X}", a_slot, now - base, *fn - base);
+			return Slot::kNo;
+		}
+		if (!OgFamily()) {
+			a_why = "the slot's function has no id on this runtime";
+			return Slot::kNo;
+		}
+		if (live && inGame)
+			return Slot::kOwn;
+		if (live)
+			return Slot::kChained;
+		a_why = std::format("slot {:X} holds +{:X}, not executable code", a_slot, now - base);
+		return Slot::kNo;
 	}
 
 	std::uintptr_t WriteCall(std::uintptr_t a_site, std::uintptr_t a_fn)
