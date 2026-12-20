@@ -52,6 +52,12 @@ extern unsigned configGeneration;   // fo4-anatomy: +1 on every LoadConfig (SimO
 // the health check (Health.cpp): the preset LoadConfig read last, and whether it is Anatomy's own (no ocbp.ini)
 const std::string& PresetInUse(bool& anatomys);
 void DumpWhitelistToLog();
+// fo4-anatomy (12-20): Anatomy's MCM > Physics (bounce, stiffness, damping per body part). The menu-close sink marks the
+// settings stale (any thread); the scan thread re-reads them once, and only when MCM wrote the file since
+void PhysicsSettingsMayHaveChanged();
+void ReloadPhysicsSettingsIfChanged();
+void WatchPhysicsSettings();       // at kGameDataReady: the pause menu's close event
+std::string PhysicsScalesText();   // "" when every part is x1 (the health check)
 
 
 //void Log(const int msgLogLevel, const char* fmt, ...);

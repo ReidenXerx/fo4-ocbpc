@@ -318,6 +318,8 @@ namespace
 		       << (maleOnly ? "men " : "") << (!playerOnly && !npcOnly && !femaleOnly && !maleOnly ? "everyone" : "") << "\n";
 		r.text << "  bones it moves: " << Join(bones) << "\n";
 		r.text << "  Anatomy's genital bones: " << anatomyBones.size() << "\n";
+		const std::string scales = PhysicsScalesText();   // 12-20: Anatomy's MCM > Physics
+		r.text << "  MCM > Physics: " << (scales.empty() ? std::string("every part as the preset has it") : scales) << "\n";
 		if (bones.empty())
 			r.Problem("Your physics preset moves no body bones: breasts and butt stay still.",
 				"Its [Attach] section is empty or missing: " + path);

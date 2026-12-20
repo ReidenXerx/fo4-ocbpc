@@ -323,6 +323,8 @@ void UpdateActors() {
     //	done = true;
     //}
 
+    ReloadPhysicsSettingsIfChanged();   // fo4-anatomy (12-20): Anatomy's MCM > Physics, after the pause menu closed
+
     // Reload config
     static int count = 0;
     if (configReloadCount && count++ > configReloadCount) {

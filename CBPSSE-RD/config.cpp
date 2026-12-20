@@ -19,6 +19,11 @@
 #include "Thing.h"
 #include "Utility.hpp"
 
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -48,6 +53,175 @@ const std::string& PresetInUse(bool& anatomys)
 {
     anatomys = usingDefaultPreset;
     return presetInUse;
+}
+
+// fo4-anatomy (12-20, ZniLOpe67 asked for a jiggle editor; alasdairn approved via Watcher): Anatomy's MCM > Physics
+// scales the BODY bones of whatever preset runs, by part: bounce scales linearX/Y/Z (how far a part moves), stiffness
+// scales stiffness and stiffness2 (how fast it springs back), damping scales damping (how quickly it settles). Our
+// genital bones (anatomyBones) are never scaled. The preset as read stays in base*, so a slider always scales the
+// preset, never its own last result. MCM writes Data\MCM\Settings\Anatomy.ini when a slider moves; the file is read
+// again when the pause menu (where MCM lives) closes, never polled.
+namespace
+{
+    struct PartScale { float bounce = 1.0f, stiffness = 1.0f, damping = 1.0f; };
+    constexpr const char* kParts[] = { "Breasts", "Butt", "Belly", "Thighs" };
+    constexpr size_t kPartCount = sizeof(kParts) / sizeof(kParts[0]);
+    std::array<PartScale, kPartCount> partScales;
+    config_t baseConfig, baseConfigArmor;
+    std::atomic<bool> physicsSettingsStale{ false };
+    std::filesystem::file_time_type physicsStamp{};
+
+    int PartOf(const std::string& bone)
+    {
+        std::string b = bone;
+        std::transform(b.begin(), b.end(), b.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        if (b.find("breast") != std::string::npos) return 0;
+        if (b.find("butt") != std::string::npos) return 1;
+        if (b.find("belly") != std::string::npos) return 2;
+        if (b.find("thigh") != std::string::npos) return 3;
+        return -1;
+    }
+
+    float Clamped(double v, float lo, float hi)
+    {
+        return std::isfinite(v) ? (std::min)(hi, (std::max)(lo, (float)v)) : 1.0f;
+    }
+
+    // the shipped defaults (MCM\Config\Anatomy\settings.ini), then the player's (MCM\Settings\Anatomy.ini); a key
+    // missing from both, or no MCM at all, leaves the part at x1
+    std::array<PartScale, kPartCount> ReadPartScales()
+    {
+        std::array<PartScale, kPartCount> out{};
+        const std::filesystem::path mcm = std::filesystem::path("Data") / "MCM";
+        for (const auto& path : { mcm / "Config" / "Anatomy" / "settings.ini", mcm / "Settings" / "Anatomy.ini" }) {
+            INIReader ini(path.string());
+            if (ini.ParseError() != 0)
+                continue;
+            for (size_t i = 0; i < kPartCount; i++) {
+                const std::string p = kParts[i];
+                const double b = ini.GetReal("Physics", "f" + p + "Bounce", -1.0);
+                const double s = ini.GetReal("Physics", "f" + p + "Stiffness", -1.0);
+                const double d = ini.GetReal("Physics", "f" + p + "Damping", -1.0);
+                if (b >= 0.0) out[i].bounce = Clamped(b, 0.0f, 3.0f);
+                if (s > 0.0) out[i].stiffness = Clamped(s, 0.25f, 3.0f);
+                if (d > 0.0) out[i].damping = Clamped(d, 0.25f, 3.0f);
+            }
+        }
+        return out;
+    }
+
+    void ScaleEntries(config_t& target, const config_t& base)
+    {
+        target = base;
+        for (auto& [bone, entry] : target) {
+            if (anatomyBones.count(bone))
+                continue;
+            const int part = PartOf(bone);
+            if (part < 0)
+                continue;
+            const PartScale& s = partScales[part];
+            for (const char* key : { "linearX", "linearY", "linearZ" })
+                if (auto it = entry.find(key); it != entry.end())
+                    it->second *= s.bounce;
+            for (const char* key : { "stiffness", "stiffness2" })
+                if (auto it = entry.find(key); it != entry.end())
+                    it->second *= s.stiffness;
+            if (auto it = entry.find("damping"); it != entry.end())
+                it->second *= s.damping;
+        }
+    }
+
+    void ApplyPartScales()
+    {
+        ScaleEntries(config, baseConfig);
+        ScaleEntries(configArmor, baseConfigArmor);
+        std::string line = "[physics] Anatomy's MCM > Physics:";
+        bool any = false;
+        for (size_t i = 0; i < kPartCount; i++) {
+            const PartScale& s = partScales[i];
+            char part[128];
+            _snprintf_s(part, sizeof(part), _TRUNCATE, " %s bounce x%.2f, stiffness x%.2f, damping x%.2f;", kParts[i],
+                s.bounce, s.stiffness, s.damping);
+            line += part;
+            any = any || s.bounce != 1.0f || s.stiffness != 1.0f || s.damping != 1.0f;
+        }
+        if (!any)
+            line = "[physics] Anatomy's MCM > Physics: every part as the preset has it (x1)";
+        AnatomyLogLine("physics|mcm|" + line, (line + "\n").c_str());
+    }
+}
+
+void PhysicsSettingsMayHaveChanged()
+{
+    physicsSettingsStale.store(true);
+}
+
+namespace
+{
+    // MCM lives inside the pause menu: when that closes, the player may have moved a slider
+    class PauseMenuSink : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+    {
+    public:
+        RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& evn,
+            RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+        {
+            const char* name = evn.menuName.c_str();
+            if (!evn.opening && name && _stricmp(name, "PauseMenu") == 0)
+                PhysicsSettingsMayHaveChanged();
+            return RE::BSEventNotifyControl::kContinue;
+        }
+    };
+    PauseMenuSink pauseMenuSink;
+    bool watchingPauseMenu = false;
+}
+
+void WatchPhysicsSettings()
+{
+    if (watchingPauseMenu)
+        return;
+    if (auto* ui = RE::UI::GetSingleton()) {
+        ui->RegisterSink<RE::MenuOpenCloseEvent>(&pauseMenuSink);
+        watchingPauseMenu = true;
+        AnatomyLogLine("physics|watch", "[physics] Anatomy's MCM > Physics is read again whenever the pause menu closes\n");
+    }
+}
+
+void ReloadPhysicsSettingsIfChanged()
+{
+    if (!physicsSettingsStale.exchange(false))
+        return;
+    std::error_code ec;
+    auto stamp = std::filesystem::last_write_time(std::filesystem::path("Data") / "MCM" / "Settings" / "Anatomy.ini", ec);
+    if (ec)
+        stamp = std::filesystem::file_time_type{};
+    if (stamp == physicsStamp)
+        return;
+    physicsStamp = stamp;
+    const auto scales = ReadPartScales();
+    bool same = true;
+    for (size_t i = 0; i < kPartCount; i++)
+        same = same && scales[i].bounce == partScales[i].bounce && scales[i].stiffness == partScales[i].stiffness &&
+               scales[i].damping == partScales[i].damping;
+    if (same)
+        return;
+    partScales = scales;
+    ApplyPartScales();
+    configGeneration++;   // every simulated actor takes the new settings on its next frame (SimObj::ConfigDue)
+}
+
+std::string PhysicsScalesText()
+{
+    std::string out;
+    for (size_t i = 0; i < kPartCount; i++) {
+        const PartScale& s = partScales[i];
+        if (s.bounce == 1.0f && s.stiffness == 1.0f && s.damping == 1.0f)
+            continue;
+        char part[128];
+        _snprintf_s(part, sizeof(part), _TRUNCATE, "%s%s bounce x%.2f, stiffness x%.2f, damping x%.2f",
+            out.empty() ? "" : "; ", kParts[i], s.bounce, s.stiffness, s.damping);
+        out += part;
+    }
+    return out;
 }
 
 
@@ -383,6 +557,18 @@ bool LoadConfig() {
             }
         }
     }
+
+    // fo4-anatomy (12-20): Anatomy's MCM > Physics on top of the preset as read
+    baseConfig = config;
+    baseConfigArmor = configArmor;
+    {
+        std::error_code ec;
+        physicsStamp = std::filesystem::last_write_time(std::filesystem::path("Data") / "MCM" / "Settings" / "Anatomy.ini", ec);
+        if (ec)
+            physicsStamp = std::filesystem::file_time_type{};
+    }
+    partScales = ReadPartScales();
+    ApplyPartScales();
 
     // Remove duplicate entries
     bonesSet = std::set<std::string>(boneNames.begin(), boneNames.end());
