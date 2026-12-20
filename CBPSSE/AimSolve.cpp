@@ -187,10 +187,15 @@ namespace AimSolve
 			// kept more loosely than taken: a stroke draws his root back past her entrance (the 10-18 sweep let go
 			// "from the side or from inside" mid-stroke and took it again a moment later)
 			const float minIn = keep ? p.deepIn - 2.5f : p.deepIn, radius = keep ? p.deepRadius + 1.5f : p.deepRadius;
-			if (rootIn >= minIn && rootIn <= p.deepMax && rootOff <= radius) {
+			const float angle = std::acos((std::max)(-1.0f, (std::min)(1.0f, Dot(u, t.in))));
+			f.rootIn = rootIn;
+			f.rootOff = rootOff;
+			// too wide a turn falls through to the ordinary judgement below, which refuses it as before deep capture
+			if (rootIn >= minIn && rootIn <= p.deepMax && rootOff <= radius &&
+					angle <= (keep ? p.deepKeepAngle : p.deepAngle)) {
 				f.ok = true;
 				f.deep = true;
-				f.angle = std::acos((std::max)(-1.0f, (std::min)(1.0f, Dot(u, t.in))));
+				f.angle = angle;
 				f.miss = rootOff;
 				f.stretch = 1.0f;
 				return f;
@@ -483,6 +488,9 @@ namespace AimSolve
 		r.targetKind = s.lockedKind;
 		r.angle = chosen ? best.angle : 0.0f;
 		r.miss = chosen ? best.miss : 0.0f;
+		r.deep = chosen && best.deep;
+		r.rootIn = chosen ? best.rootIn : 0.0f;
+		r.rootOff = chosen ? best.rootOff : 0.0f;
 		r.active = chosen || moving || std::fabs(s.stretch - 1.0f) >= 1e-4f;
 		return r;
 	}

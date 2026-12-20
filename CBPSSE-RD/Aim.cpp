@@ -734,6 +734,8 @@ void LoadAimConfig(INIReader& reader)
 	params.deepIn = (float)reader.GetReal("Aim", "deepIn", params.deepIn);
 	params.deepRadius = (float)reader.GetReal("Aim", "deepRadius", params.deepRadius);
 	params.deepMax = (float)reader.GetReal("Aim", "deepMax", params.deepMax);
+	params.deepAngle = Radians(reader, "deepAngle", AimSolve::Params{}.deepAngle);
+	params.deepKeepAngle = (std::max)(params.deepAngle, Radians(reader, "deepKeepAngle", AimSolve::Params{}.deepKeepAngle));
 	params.rate = (std::max)(0.5f, (float)reader.GetReal("Aim", "rate", params.rate));
 	params.handRadius = (float)reader.GetReal("Aim", "handRadius", params.handRadius);
 	params.handHold = (std::max)(0.0f, (float)reader.GetReal("Aim", "handHold", params.handHold));
@@ -778,11 +780,12 @@ void LoadAimConfig(INIReader& reader)
 		(int)vagina, (int)anus, (int)mouths, (int)vaginaPath.size(), (int)anusPath.size(), (int)throatF.size());
 	Note(key, "[aim] %s: chain of %d (%s ... %s), vagina %d (path %d), anus %d (path %d), mouths %d (throat %d/%d), "
 		"knuckles %d, grips %d, scene required %d; capture %.0f / keep %.0f degrees, miss %.1f / %.1f, entry %.0f, reach %.2f x, "
-		"stretch up to %.2f\n", enabled ? "on" : "off", (int)chainNames.size(), chainNames.empty() ? "-" : chainNames.front().c_str(),
+		"stretch up to %.2f; from inside her %s, up to %.0f / %.0f degrees off her canal\n", enabled ? "on" : "off", (int)chainNames.size(), chainNames.empty() ? "-" : chainNames.front().c_str(),
 		chainNames.empty() ? "-" : chainNames.back().c_str(), (int)vagina, (int)vaginaPath.size(), (int)anus, (int)anusPath.size(),
 		(int)mouths, (int)(throatF.size() + throatNeckF.size()), (int)(throatM.size() + throatNeckM.size()), (int)handNames.size(), (int)gripSides.size(), (int)params.requireScene,
 		params.captureAngle * 57.29578f, params.keepAngle * 57.29578f, params.captureMiss, params.keepMiss,
-		params.entryAngle * 57.29578f, params.reach, params.maxStretch);
+		params.entryAngle * 57.29578f, params.reach, params.maxStretch, params.deep ? "on" : "off",
+		params.deepAngle * 57.29578f, params.deepKeepAngle * 57.29578f);
 }
 
 void ResetAims()
@@ -1204,8 +1207,13 @@ void UpdateAims()
 		if (r.newLock) {
 			char key[96];
 			_snprintf_s(key, sizeof(key), _TRUNCATE, "aim|lock|%08X|%08X|%d", a->formID, r.targetOwner, r.targetKind);
-			Note(key, "[aim] %08X: shaft onto %08X's %s, %.1f degrees and %.1f off, stretch %.2f\n", a->formID,
-				r.targetOwner, AimSolve::KindName(r.targetKind), r.angle * 57.29578f, r.miss, r.stretch);
+			if (r.deep)
+				Note(key, "[aim] %08X: shaft onto %08X's %s from inside her, %.1f degrees off her canal, root %.1f in and %.1f "
+					"off its axis, stretch %.2f\n", a->formID, r.targetOwner, AimSolve::KindName(r.targetKind),
+					r.angle * 57.29578f, r.rootIn, r.rootOff, r.stretch);
+			else
+				Note(key, "[aim] %08X: shaft onto %08X's %s, %.1f degrees and %.1f off, stretch %.2f\n", a->formID,
+					r.targetOwner, AimSolve::KindName(r.targetKind), r.angle * 57.29578f, r.miss, r.stretch);
 		}
 		{
 			// every 2 s in a scene, 30 lines per man: how often the chain was not as we left it, by how much, and how

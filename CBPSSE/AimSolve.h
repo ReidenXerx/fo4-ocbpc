@@ -116,11 +116,17 @@ namespace AimSolve
 		bool requireScene = true;     // both the chain's owner and the opening's in a scene
 		// DEEP CAPTURE (the 10-17 sweep): his root already past her entrance (deepIn units at least), at most deepRadius
 		// off her canal's axis and at most deepMax units into it (a hilt, not a shaft growing out of her): the animation
-		// hilted him on another body's vulva. Taken whatever the angle; the shaft is laid along her canal from the root on
+		// hilted him on another body's vulva. Taken up to deepAngle; the shaft is laid along her canal from the root on
 		bool deep = true;
 		float deepIn = 0.5f;
 		float deepRadius = 4.5f;      // the 10-18 sweep: BP70 Missionary hilted 3.3 in, 4.1 off
 		float deepMax = 6.0f;
+		// ... but not wider than this from her canal's axis (radians; kept up to deepKeepAngle): n3t_tan's Leito
+		// Mattress Reverse Cowgirl (12-20) was deep-taken at 60-72 degrees and Sturges' Atomic reverse cowgirl at 116,
+		// and laying that shaft along her canal folded it at its base, outside her. Fo4-mcp's runs: 49.6 still enters
+		// cleanly, and BP70 Missionary Grind 3 (the October sweep's case) no longer takes a deep lock at all
+		float deepAngle = 0.96f;      // 55 degrees
+		float deepKeepAngle = 1.05f;  // 60
 	};
 
 	// While locked, the bend is computed EXACTLY every frame: a correction that chased it at a fixed pace
@@ -158,6 +164,9 @@ namespace AimSolve
 		int targetKind = -1;
 		float angle = 0.0f;           // radians the lock asks of the root (0 without one)
 		float miss = 0.0f;            // how far the animation's shaft line missed the entrance
+		bool deep = false;            // the lock taken from inside her, and where his root was then
+		float rootIn = 0.0f;
+		float rootOff = 0.0f;
 	};
 
 	// Would this chain enter this opening? keep: judged as a lock already held.
@@ -168,6 +177,8 @@ namespace AimSolve
 		float miss = 0.0f;
 		float stretch = 1.0f;
 		bool deep = false;            // taken from inside her (DEEP CAPTURE)
+		float rootIn = 0.0f;          // his root along her canal's axis from her entrance (+ = inside), and off it
+		float rootOff = 0.0f;
 		const char* why = "";         // why not, when not ok
 	};
 	Fit Judge(const Chain& c, const std::vector<V3>& joints, const Target& t, const Params& p, bool keep);

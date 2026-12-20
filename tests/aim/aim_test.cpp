@@ -462,9 +462,11 @@ int main()
 	{   // 23. DEEP CAPTURE (the 10-17 sweep, BP70 Missionary Grind 3 measured: his root 3.3 units INTO her canal and 2.1 off
 		//     its axis, the shaft 75 degrees off it, through her side): the animation hilted him on another body's vulva.
 		//     Locked; the settled shaft runs from the root along her canal, deeper, not back out through the entrance
+		//     12-20: taken only up to deepAngle (55 degrees) off her canal, so this case is now laid at 45 (25 below
+		//     keeps the October 75 and checks it is refused)
 		std::vector<V3> path{ { 0, 3, 0 }, { 0, 6, 0.3f }, { 0, 9, 0.6f }, { 0, 12, 0.9f } };
-		const float a75 = 75.0f / kDeg;
-		Chain c = Shaft({ std::sin(a75), std::cos(a75), 0 }, { 2.1f, 3.3f, 0 });
+		const float a75 = 75.0f / kDeg, a45 = 45.0f / kDeg;
+		Chain c = Shaft({ std::sin(a45), std::cos(a45), 0 }, { 2.1f, 3.3f, 0 });
 		Target t = Opening(2, kVagina, { 0, 0, 0 }, { 0, 1, 0 }, true, path);
 		State s;
 		Result r = Settle(s, c, { t }, p);
@@ -485,6 +487,16 @@ int main()
 		State s2;
 		Result r2 = Settle(s2, far, { t }, p);
 		Expect(!r2.locked, "24: a root 6 off her canal's axis is not taken");
+
+		// 25. too wide (n3t_tan 12-20, Leito Mattress Reverse Cowgirl, deep-taken at 60-72 degrees: the shaft folded at
+		//     its base, outside her): the same root with the shaft 75 degrees off her canal is not taken from inside
+		Chain wide = Shaft({ std::sin(a75), std::cos(a75), 0 }, { 2.1f, 3.3f, 0 });
+		State s3;
+		Result r3 = Settle(s3, wide, { t }, p);
+		Expect(!r3.locked, "25: a root in her canal with the shaft 75 degrees off it is not taken (it would fold)");
+		Chain edge = Shaft({ std::sin(60.0f / kDeg), std::cos(60.0f / kDeg), 0 }, { 2.1f, 3.3f, 0 });
+		State s4;
+		Expect(!Settle(s4, edge, { t }, p).locked, "25: 60 degrees is past deepAngle (55): not taken");
 	}
 
 	if (failures) {
