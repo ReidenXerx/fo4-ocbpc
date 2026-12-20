@@ -131,7 +131,7 @@ namespace
         }
     }
 
-    void ApplyPartScales()
+    void ApplyPartScales(bool everyChange)
     {
         ScaleEntries(config, baseConfig);
         ScaleEntries(configArmor, baseConfigArmor);
@@ -147,7 +147,12 @@ namespace
         }
         if (!any)
             line = "[physics] Anatomy's MCM > Physics: every part as the preset has it (x1)";
-        AnatomyLogLine("physics|mcm|" + line, (line + "\n").c_str());
+        // the log keeps one line per key: a slider change (rare, the player's own) gets its own key every time, so
+        // going back to a value seen before is logged too (Fo4-mcp 12-20: x3 -> x0 -> x1 printed nothing); a reload
+        // ([Tuning] rate re-reads the preset every second) prints each state once
+        static unsigned changes = 0;
+        const std::string key = everyChange ? "physics|mcm|change|" + std::to_string(++changes) : "physics|mcm|" + line;
+        AnatomyLogLine(key, (line + "\n").c_str());
     }
 }
 
@@ -205,7 +210,7 @@ void ReloadPhysicsSettingsIfChanged()
     if (same)
         return;
     partScales = scales;
-    ApplyPartScales();
+    ApplyPartScales(true);
     configGeneration++;   // every simulated actor takes the new settings on its next frame (SimObj::ConfigDue)
 }
 
@@ -568,7 +573,7 @@ bool LoadConfig() {
             physicsStamp = std::filesystem::file_time_type{};
     }
     partScales = ReadPartScales();
-    ApplyPartScales();
+    ApplyPartScales(false);
 
     // Remove duplicate entries
     bonesSet = std::set<std::string>(boneNames.begin(), boneNames.end());
