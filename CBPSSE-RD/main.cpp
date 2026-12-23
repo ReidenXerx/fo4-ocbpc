@@ -83,6 +83,7 @@ namespace
 			WatchLoadedActors();   // fo4-anatomy (A-44): Bones.h
 			ServitronClothes();    // fo4-anatomy (10-08): human outfits on Servitrons
 			WatchPhysicsSettings();   // fo4-anatomy (12-20): Anatomy's MCM > Physics, re-read when the pause menu closes
+			Hook::WatchPausingMenus();   // fo4-anatomy (12-24): no physics while the game is paused by a menu
 			break;
 		case F4SE::MessagingInterface::kNewGame:
 			ReleaseAllFaces("a new game");   // nothing Rapport held survives into another game

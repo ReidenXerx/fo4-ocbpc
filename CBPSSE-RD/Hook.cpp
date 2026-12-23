@@ -28,12 +28,54 @@ namespace
 	// checked before its entry is patched, and done again here, whole, before the physics.
 	constexpr std::uint8_t kReset[11] = { 0x33, 0xC0, 0x48, 0x89, 0x41, 0x0C, 0x48, 0x89, 0x41, 0x04, 0xC3 };
 
+	// fo4-anatomy (12-24, Fo4-mcp's CPU profile of Ivy Rev 46): with the game paused under a modal box the physics still
+	// took 18.5% of the main thread, moving bones of a world that stands still. While one of the game's own PAUSING
+	// menus is open, the frame pass is skipped. They are named, not read off a menu-mode counter: another mod's menu
+	// (an overlay UI drawn all the time) must never freeze the physics in play. Opens and closes arrive as events
+	// (MenuOpenCloseEvent), nothing is polled; Thing.cpp's longGap (> 250 ms) settles the bones on the first frame after.
+	constexpr const char* kPausingMenus[] = { "PauseMenu", "PipboyMenu", "MessageBoxMenu", "Console", "LoadingMenu" };
+	constexpr std::size_t kPausingCount = std::size(kPausingMenus);
+	std::array<std::atomic<bool>, kPausingCount> pausingOpen{};
+
+	[[nodiscard]] bool Paused()
+	{
+		for (const auto& open : pausingOpen)
+			if (open.load(std::memory_order_relaxed))
+				return true;
+		return false;
+	}
+
+	class PausingMenuSink : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+	{
+	public:
+		RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& a_event,
+			RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+		{
+			const char* name = a_event.menuName.c_str();
+			if (!name)
+				return RE::BSEventNotifyControl::kContinue;
+			for (std::size_t i = 0; i < kPausingCount; ++i) {
+				if (_stricmp(name, kPausingMenus[i]) == 0) {
+					const bool was = Paused();
+					pausingOpen[i].store(a_event.opening, std::memory_order_relaxed);
+					if (was != Paused())
+						rdlog::info("frame: physics {} ({} {})", was ? "resumes" : "paused", name,
+							a_event.opening ? "opened" : "closed");
+					break;
+				}
+			}
+			return RE::BSEventNotifyControl::kContinue;
+		}
+	};
+	PausingMenuSink pausingMenuSink;
+
 	std::uint64_t Frame(void* a_this)
 	{
 		*reinterpret_cast<std::uint64_t*>(static_cast<char*>(a_this) + 0x0C) = 0;
 		*reinterpret_cast<std::uint64_t*>(static_cast<char*>(a_this) + 0x04) = 0;
 		CodeGuard::Check("frame");   // before any of our code a stray patch may sit in runs (CodeGuard.h)
-		UpdateActors();
+		if (!Paused())
+			UpdateActors();
 		return 0;   // the reset's xor eax,eax
 	}
 
@@ -219,6 +261,19 @@ namespace Hook
 	// call hook installed before it was silently replaced, so the physics never ran). F4SE's hook still ends in the
 	// reset, so the entry is reached every frame whoever owns the call. The owner's call is still resolved first, to
 	// prove the target is the reset this build was matched on.
+	void WatchPausingMenus()
+	{
+		static bool watching = false;
+		if (watching)
+			return;
+		if (auto* ui = RE::UI::GetSingleton()) {
+			ui->RegisterSink<RE::MenuOpenCloseEvent>(&pausingMenuSink);
+			watching = true;
+			rdlog::info("frame: the physics pauses while the pause menu, Pip-Boy, a message box, the console or a loading "
+			            "screen is open");
+		}
+	}
+
 	bool InstallFrame()
 	{
 		const auto version = REL::Module::get().version().string();

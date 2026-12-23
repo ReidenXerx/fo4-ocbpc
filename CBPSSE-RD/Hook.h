@@ -28,6 +28,7 @@ namespace Hook
 	std::uintptr_t WriteCall(std::uintptr_t a_site, std::uintptr_t a_fn);
 
 	bool InstallFrame();   // UpdateActors once per frame (the classic ProcessEventQueue_Internal detour)
+	void WatchPausingMenus();   // at kGameDataReady: the frame pass is skipped while a game-pausing menu is open
 
 	// A live object's class table and one of its slots, checked before that slot is hooked: the table must be the one
 	// `a_tableId` resolves to on this runtime, and the slot must hold the function `a_fnId` resolves to (kOwn), or live
