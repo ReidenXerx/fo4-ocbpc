@@ -209,8 +209,17 @@ void Thing::Reset(Actor *actor) {
         return;
     }
 
-    G::Local(obj).pos = origLocalPos[boneName.c_str()][actor->formID];
-    G::Local(obj).rot = origLocalRot[boneName.c_str()][actor->formID];
+    // fo4-anatomy (12-24): only a rest this bone really recorded; operator[] made a zero one and collapsed the bone
+    auto pos = origLocalPos.find(boneName.c_str());
+    auto rot = origLocalRot.find(boneName.c_str());
+    if (pos == origLocalPos.end() || rot == origLocalRot.end())
+        return;
+    auto p = pos->second.find(actor->formID);
+    auto r = rot->second.find(actor->formID);
+    if (p == pos->second.end() || r == rot->second.end())
+        return;
+    G::Local(obj).pos = p->second;
+    G::Local(obj).rot = r->second;
 }
 
 // Returns 

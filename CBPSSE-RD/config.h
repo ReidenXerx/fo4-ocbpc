@@ -89,6 +89,7 @@ extern int gridsize;
 extern int adjacencyValue;
 extern int tuningModeCollision;
 extern float actorDistance;
+extern float actorDistanceKeep;
 
 extern float collisionX;
 extern float collisionY;

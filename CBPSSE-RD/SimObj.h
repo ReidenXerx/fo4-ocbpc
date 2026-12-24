@@ -23,6 +23,7 @@ public:
     ~SimObj();
     bool Bind(Actor *actor, std::vector<std::string> &boneNames, config_t &config);
     void Update(Actor *actor);
+    void Rest(Actor *actor);    // fo4-anatomy (12-24): every bone back at its recorded rest (past the NPC physics range)
     void UpdateStretch(Actor *actor);
     bool UpdateConfig(Actor* actor, std::vector<std::string>& boneNames, config_t& config);
     bool IsBound() { return bound; }

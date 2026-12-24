@@ -191,8 +191,17 @@ void UpdateActors() {
                         //Getting border values;
                         actorPos = G::World(G::Root(actor)).pos;
 
-                        if (distanceNoSqrt(G::World(G::Root(player)).pos, actorPos) > actorDistance) {
+                        // fo4-anatomy (12-24): the range is MCM > Physics' (15 or 25 m); one already simulated keeps
+                        // 2 m of slack, and on leaving its bones go back to rest (the animation alone shows them, not a
+                        // frozen bounce) and it is dropped: coming back binds it afresh
+                        auto tracked = actor != player ? actors.find(actor->formID) : actors.end();
+                        const float limit = tracked != actors.end() ? actorDistanceKeep : actorDistance;
+                        if (actor != player && distanceNoSqrt(G::World(G::Root(player)).pos, actorPos) > limit) {
                             logger.Info("Actor with form ID %08x too far away\n", actor->formID);
+                            if (tracked != actors.end()) {
+                                tracked->second.Rest(actor);
+                                actors.erase(tracked);
+                            }
                             continue;
                         }
 

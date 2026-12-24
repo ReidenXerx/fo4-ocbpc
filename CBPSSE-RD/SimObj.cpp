@@ -56,6 +56,15 @@ bool SimObj::Bind(Actor *actor, std::vector<std::string>& boneNames, config_t &c
     return false;
 }
 
+// fo4-anatomy (12-24, Dudu's MCM > Physics range): an NPC past the range leaves the simulation; its bones go back to
+// their rest so the animation alone shows them, not the last frame's bounce frozen in place
+void SimObj::Rest(Actor *actor) {
+    if (!bound || !actor)
+        return;
+    for (auto &t : things)
+        t.second.Reset(actor);
+}
+
 void SimObj::Update(Actor *actor) {
     if (!bound)
         return;

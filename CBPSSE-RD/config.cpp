@@ -156,6 +156,49 @@ namespace
     }
 }
 
+// fo4-anatomy (12-24, Dudu via Watcher: "On MCM user can pick tier they want, 15 or 25"): MCM > Physics "NPC physics
+// range", [Physics] iNpcRange: 0 = 15 m, 1 = 25 m (the default; the old fixed cut was 2048 units, ~29 m). Full
+// physics inside it, none past it (scan.cpp puts a leaving NPC's bones back at rest). The player is always inside.
+namespace
+{
+    constexpr float kUnitsPerMetre = 70.0f;   // the game's unit: 1/70 m (2048 units = ~29.3 m)
+    constexpr int kRangeMetres[] = { 15, 25 };
+    constexpr int kRangeCount = (int)(sizeof(kRangeMetres) / sizeof(kRangeMetres[0]));
+    constexpr int kRangeDefault = 1;
+    int npcRange = -1;
+
+    int ReadNpcRange()
+    {
+        int out = kRangeDefault;
+        const std::filesystem::path mcm = std::filesystem::path("Data") / "MCM";
+        for (const auto& path : { mcm / "Config" / "Anatomy" / "settings.ini", mcm / "Settings" / "Anatomy.ini" }) {
+            INIReader ini(path.string());
+            if (ini.ParseError() != 0)
+                continue;
+            const long v = ini.GetInteger("Physics", "iNpcRange", -1);
+            if (v >= 0 && v < kRangeCount)
+                out = (int)v;
+        }
+        return out;
+    }
+
+    void ApplyNpcRange(int a_range)
+    {
+        if (a_range == npcRange)
+            return;
+        npcRange = a_range;
+        const float units = kRangeMetres[a_range] * kUnitsPerMetre;
+        const float keep = units + 2.0f * kUnitsPerMetre;   // 2 m of slack: an NPC on the line does not bind every frame
+        actorDistance = units * units;
+        actorDistanceKeep = keep * keep;
+        char line[160];
+        _snprintf_s(line, sizeof(line), _TRUNCATE, "[physics] Anatomy's MCM > Physics: NPC physics range %d m (%.0f units)\n",
+            kRangeMetres[a_range], units);
+        static unsigned changes = 0;   // one key per change, so going back to a range seen before is logged too
+        AnatomyLogLine("physics|range|" + std::to_string(++changes), line);
+    }
+}
+
 void PhysicsSettingsMayHaveChanged()
 {
     physicsSettingsStale.store(true);
@@ -202,6 +245,7 @@ void ReloadPhysicsSettingsIfChanged()
     if (stamp == physicsStamp)
         return;
     physicsStamp = stamp;
+    ApplyNpcRange(ReadNpcRange());   // takes effect on the next scan; nothing to rebind
     const auto scales = ReadPartScales();
     bool same = true;
     for (size_t i = 0; i < kPartCount; i++)
@@ -262,7 +306,8 @@ int collisionSkipFrames = 0; //0
 int gridsize = 25;
 int adjacencyValue = 0;
 int tuningModeCollision = 0;
-float actorDistance = 4194304.0f;
+float actorDistance = 4194304.0f;       // squared units; set from MCM > Physics iNpcRange (ApplyNpcRange)
+float actorDistanceKeep = 4194304.0f;   // squared: an NPC already simulated stays until past this
 int logging = 0;
 
 float collisionX = 1.0;
@@ -574,6 +619,7 @@ bool LoadConfig() {
     }
     partScales = ReadPartScales();
     ApplyPartScales(false);
+    ApplyNpcRange(ReadNpcRange());
 
     // Remove duplicate entries
     bonesSet = std::set<std::string>(boneNames.begin(), boneNames.end());
