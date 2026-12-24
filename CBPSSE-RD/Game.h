@@ -75,6 +75,80 @@ namespace G
 				return n;
 		return a_root->GetObjectByName(a_name);
 	}
+
+	// fo4-anatomy (12-24, Fo4-mcp's Diamond City: 7.3 ms a frame at 30 actors, colliders 1.8 and skirt 1.4 of it): many
+	// names under one node in ONE walk. A GetObjectByName per name walked the whole subtree once per name, for every
+	// actor, every frame. The answer is the same: the first node of each name in GetObjectByName's own order (the node
+	// itself, then each child's subtree in turn), names compared as the game compares them (the interned pool string,
+	// one entry per name whatever its case)
+	class NameSet
+	{
+	public:
+		int Add(const char* a_name)   // its slot; a name added twice keeps its first slot
+		{
+			BSFixedString name(a_name ? a_name : "");
+			const char* key = name.c_str();
+			if (auto it = slots.find(key); it != slots.end())
+				return it->second;
+			const int slot = static_cast<int>(names.size());
+			names.push_back(name);
+			slots.emplace(key, slot);
+			return slot;
+		}
+		std::size_t Size() const { return names.size(); }
+		void Clear()
+		{
+			names.clear();
+			slots.clear();
+		}
+		// a_out[slot]: the first node of that name under a_under (itself included); a slot already filled is kept, so a
+		// second call on a wider node fills only what the first missed. Returns how many slots are filled
+		std::size_t FindUnder(NiAVObject* a_under, std::vector<NiAVObject*>& a_out) const
+		{
+			if (a_out.size() != names.size())
+				a_out.assign(names.size(), nullptr);
+			std::size_t filled = 0;
+			for (auto* n : a_out)
+				filled += n != nullptr;
+			if (a_under && filled < names.size())
+				Walk(a_under, a_out, filled, 0);
+			return filled;
+		}
+
+	private:
+		void Walk(NiAVObject* a_obj, std::vector<NiAVObject*>& a_out, std::size_t& a_filled, int a_depth) const
+		{
+			if (auto it = slots.find(a_obj->name.c_str()); it != slots.end() && !a_out[it->second]) {
+				a_out[it->second] = a_obj;
+				if (++a_filled == names.size())
+					return;
+			}
+			if (a_depth > 256)
+				return;                                   // a looped tree is the game's fault; never ours to hang on
+			NiNode* node = a_obj->IsNode();
+			if (!node)
+				return;
+			const std::uint32_t count = node->children.size();
+			for (std::uint32_t i = 0; i < count && a_filled < names.size(); i++)
+				if (NiAVObject* child = node->children[i].get())
+					Walk(child, a_out, a_filled, a_depth + 1);
+		}
+		std::vector<BSFixedString> names;
+		std::unordered_map<const char*, int> slots;
+	};
+
+	// SkeletonNode for many names at once: under COM first, then the root for those COM lacks
+	inline void SkeletonNodes(NiAVObject* a_root, const NameSet& a_names, std::vector<NiAVObject*>& a_out)
+	{
+		a_out.assign(a_names.Size(), nullptr);
+		if (!a_root || !a_names.Size())
+			return;
+		static const BSFixedString com("COM");
+		if (NiAVObject* c = a_root->GetObjectByName(com))
+			if (a_names.FindUnder(c, a_out) == a_names.Size())
+				return;
+		a_names.FindUnder(a_root, a_out);
+	}
 	inline Actor* LookupActor(std::uint32_t a_formID)
 	{
 		auto* form = a_formID ? TESForm::GetFormByID(a_formID) : nullptr;

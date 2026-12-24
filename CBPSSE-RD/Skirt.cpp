@@ -132,17 +132,28 @@ namespace
 		if (!pelvis)
 			return;
 		const int nc = P.columns, nl = P.levels, n = nc * nl;
+		// fo4-anatomy (12-24): all of the ring's names in one walk under Pelvis_skin (G::NameSet). One search per name
+		// walked her whole pelvis 60 times a frame, on every actor, skirt or none (1.4 ms at Diamond City)
+		static G::NameSet ringNames;
+		static int ringColumns = -1, ringLevels = -1;
+		if (ringColumns != nc || ringLevels != nl) {
+			ringNames.Clear();
+			for (int c = 0; c < nc; c++)
+				for (int l = 0; l < nl; l++)
+					ringNames.Add(Name(c, l).c_str());   // slot c * nl + l: the names are distinct
+			ringColumns = nc;
+			ringLevels = nl;
+		}
+		if (ringNames.Size() != static_cast<std::size_t>(n))
+			return;                                     // two ring names alike: never, but no slot may be misread
 		std::vector<NiAVObject*> nodes(n, nullptr);
+		ringNames.FindUnder(pelvis, nodes);
 		int found = 0;
-		for (int c = 0; c < nc; c++)
-			for (int l = 0; l < nl; l++) {
-				BSFixedString want(Name(c, l).c_str());
-				NiAVObject* node = pelvis->GetObjectByName(want);
-				if (node && G::Parent(node) == pelvis) {
-					nodes[c * nl + l] = node;
-					found++;
-				}
-			}
+		for (auto& node : nodes) {
+			if (node && G::Parent(node) != pelvis)
+				node = nullptr;
+			found += node != nullptr;
+		}
 		if (found == 0)
 			return;                                     // no garment of hers names them: nothing to move
 		const bool male = actorUtils::IsActorMale(actor);

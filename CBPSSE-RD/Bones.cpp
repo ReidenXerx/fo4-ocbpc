@@ -40,6 +40,10 @@ namespace
 	// frame (and the skirt and canal per node): heavy lag in crowded cells. One hash lookup now.
 	std::unordered_map<std::string, size_t> tableIndex;
 	std::unordered_set<std::string> ours;           // lowercase names, for the skin scan
+	// 12-24: the table's names for one walk under Pelvis_skin (RestOurBones: one search per name, 189 a visit, was
+	// most of the "loaded actors" cost); tableSlot[i] = table[i]'s slot
+	G::NameSet tableNames;
+	std::vector<int> tableSlot;
 	// A-69: [BonesMale] the same nodes on a man where his body differs (the anus: BodyTalk's is lower and further
 	// back than the women's); lowercase name -> offset under its parent
 	std::unordered_map<std::string, NiPoint3> maleLocal;
@@ -225,6 +229,10 @@ void LoadBonesConfig(INIReader& reader)
 				++it;
 		}
 	}
+	tableNames.Clear();
+	tableSlot.clear();
+	for (auto& def : table)
+		tableSlot.push_back(tableNames.Add(def.name.c_str()));
 	for (auto& orphan : pending)
 		Note("bones|orphan|" + orphan.name, "[bones] %s: its parent %s is neither Pelvis_skin, HEAD nor one of ours; "
 			"skipped\n", orphan.name.c_str(), orphan.parent.c_str());
@@ -930,9 +938,13 @@ static float RestOurBones(Actor* actor)
 		return -1.0f;
 	float worst = -1.0f;
 	const bool male = actorUtils::IsActorMale(actor);
-	for (auto& def : table) {
-		BSFixedString wanted(def.name.c_str());
-		NiAVObject* node = pelvis->GetObjectByName(wanted);
+	if (tableSlot.size() != table.size())
+		return -1.0f;
+	std::vector<NiAVObject*> under;
+	tableNames.FindUnder(pelvis, under);
+	for (size_t t = 0; t < table.size(); t++) {
+		auto& def = table[t];
+		NiAVObject* node = under[tableSlot[t]];
 		if (!node)
 			continue;
 		NiPoint3 rest;
