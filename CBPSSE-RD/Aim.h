@@ -54,5 +54,7 @@ bool AimChain(Actor* a, std::vector<NiAVObject*>& nodes);
 // The health check (Health.cpp): the actor's chain as UpdateAims would find it (-1 none configured, 0 missing,
 // 1 not hanging one from the next, 2 aimed, 3 aimed with nodes between); [Aim] enabled; "first ... last".
 int AimChainState(Actor* a);
+// where the chain search stopped (the health text, for a man whose chain is missing)
+std::string AimChainWhy(Actor* a);
 bool AimOn();
 std::string AimChainText();

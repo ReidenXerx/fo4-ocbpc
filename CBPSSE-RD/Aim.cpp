@@ -1542,6 +1542,33 @@ int AimChainState(Actor* a)
 	return 2;
 }
 
+// why FindChain found no chain, step by step (Health: a man's "bones missing" said nothing about where the search
+// stopped; 12-24 the player in Ivy, ZeX's skeleton.nif with Penis_00..05 winning)
+std::string AimChainWhy(Actor* a)
+{
+	if (!a || !G::Root(a))
+		return "no 3D";
+	if (chainNames.size() < 2)
+		return "no chain configured";
+	NiAVObject* root3d = G::Root(a);
+	NiAVObject* pelvis = FindBody(a, "Pelvis");
+	NiAVObject* underPelvis = pelvis ? Find(pelvis, chainNames.front()) : nullptr;
+	NiAVObject* underRoot = Find(root3d, chainNames.front());
+	std::string why = std::string("3D '") + root3d->name.c_str() + "', Pelvis " + (pelvis ? "found" : "MISSING") + ", " +
+	                  chainNames.front() + (underPelvis ? " under Pelvis" : underRoot ? " under the root only" : " MISSING");
+	NiAVObject* first = underPelvis ? underPelvis : underRoot;
+	if (first) {
+		NiAVObject* parent = G::Parent(first);
+		why += std::string(" (parent '") + (parent ? parent->name.c_str() : "none") + "')";
+		for (size_t k = 1; k < chainNames.size(); k++)
+			if (!Find(first, chainNames[k])) {
+				why += ", " + chainNames[k] + " not below it" + (Find(root3d, chainNames[k]) ? " (elsewhere in the 3D)" : "");
+				break;
+			}
+	}
+	return why;
+}
+
 bool AimOn()
 {
 	return enabled;

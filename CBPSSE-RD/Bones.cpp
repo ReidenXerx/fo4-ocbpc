@@ -229,10 +229,10 @@ void LoadBonesConfig(INIReader& reader)
 				++it;
 		}
 	}
+	// the names are interned on first use (RestOurBones), not here: the first LoadConfig runs at F4SE plugin load,
+	// before the game's string pool is set up, and a BSFixedString made then is not one the game's nodes share
 	tableNames.Clear();
 	tableSlot.clear();
-	for (auto& def : table)
-		tableSlot.push_back(tableNames.Add(def.name.c_str()));
 	for (auto& orphan : pending)
 		Note("bones|orphan|" + orphan.name, "[bones] %s: its parent %s is neither Pelvis_skin, HEAD nor one of ours; "
 			"skipped\n", orphan.name.c_str(), orphan.parent.c_str());
@@ -938,8 +938,12 @@ static float RestOurBones(Actor* actor)
 		return -1.0f;
 	float worst = -1.0f;
 	const bool male = actorUtils::IsActorMale(actor);
-	if (tableSlot.size() != table.size())
-		return -1.0f;
+	if (tableSlot.size() != table.size()) {   // first visit after a (re)load of [Bones]: in game, the pool is up
+		tableNames.Clear();
+		tableSlot.clear();
+		for (auto& def : table)
+			tableSlot.push_back(tableNames.Add(def.name.c_str()));
+	}
 	std::vector<NiAVObject*> under;
 	tableNames.FindUnder(pelvis, under);
 	for (size_t t = 0; t < table.size(); t++) {

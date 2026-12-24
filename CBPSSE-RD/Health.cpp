@@ -567,7 +567,10 @@ namespace
 				menBroken += simulated && s == 1;
 				r.text << (s < 0 ? "no chain configured" : s == 0 ? "penis chain: bones missing from the skeleton" :
 				           s == 1 ? "penis chain: bones do not hang one from the next" :
-				           s == 2 ? "penis chain ok" : "penis chain ok (nodes between its bones, folded in)") << "\n";
+				           s == 2 ? "penis chain ok" : "penis chain ok (nodes between its bones, folded in)");
+				if (s == 0)
+					r.text << " [" << AimChainWhy(a) << "]";
+				r.text << "\n";
 				continue;
 			}
 			BodyView body;
