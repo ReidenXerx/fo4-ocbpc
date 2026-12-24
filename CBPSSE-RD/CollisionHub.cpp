@@ -173,23 +173,10 @@ static float PropLength(const NiPoint3& p) {
 
 static void AddPropColliders(Actor* actor, NiNode* root)
 {
-	if (!root)
-		return;
-	// fo4-anatomy (12-24): every prop node in one walk of the actor (G::NameSet), not one per name
-	static G::NameSet propNames;
-	static std::vector<std::string> propNamesOf;
-	static std::vector<NiAVObject*> found;
-	if (propNamesOf != propNodes) {
-		propNames.Clear();
-		for (auto& name : propNodes)
-			propNames.Add(name.c_str());
-		propNamesOf = propNodes;
-	}
-	found.assign(propNames.Size(), nullptr);
-	propNames.FindUnder(root, found);
 	for (auto& name : propNodes)
 	{
-		NiAVObject* attach = found[propNames.Add(name.c_str())];
+		BSFixedString fs(name.c_str());
+		NiAVObject* attach = root->GetObjectByName(fs);
 		NiNode* attachNode = attach ? G::AsNode(attach) : nullptr;
 		if (!attachNode)
 			continue;
@@ -303,31 +290,11 @@ void CreateOtherColliders()
 			ColliderNodesListPtr = &ColliderNodesList;
 		}
 
-		// fo4-anatomy (12-24): every collider node of this actor in one walk (G::SkeletonNodes), not two tree searches
-		// per node; the names rebuilt only when the collider list changes (a config reload)
-		static G::NameSet colliderNames;
-		static std::vector<std::string> colliderNamesOf;
-		static std::vector<int> colliderSlot;
-		static std::vector<NiAVObject*> found;
-		{
-			bool same = colliderNamesOf.size() == ColliderNodesListPtr->size();
-			for (size_t j = 0; same && j < colliderNamesOf.size(); j++)
-				same = colliderNamesOf[j] == ColliderNodesListPtr->at(j).NodeName;
-			if (!same) {
-				colliderNames.Clear();
-				colliderNamesOf.clear();
-				colliderSlot.clear();
-				for (auto& line : *ColliderNodesListPtr) {
-					colliderSlot.push_back(colliderNames.Add(line.NodeName.c_str()));
-					colliderNamesOf.push_back(line.NodeName);
-				}
-			}
-		}
-		G::SkeletonNodes(mostInterestingRoot, colliderNames, found);
-
 		for(int j=0; j<ColliderNodesListPtr->size(); j++)
 		{
-			NiAVObject* node = found[colliderSlot[j]];
+
+			BSFixedString fs = ReturnUsableString(ColliderNodesListPtr->at(j).NodeName);
+			NiAVObject* node = G::SkeletonNode(mostInterestingRoot, fs);
 
 			if (node)
 			{
@@ -374,24 +341,24 @@ void UpdateColliderPositions(std::vector<Collision> &colliderList)
 	bool skeletonFound = false;
 	for (int i = 0; i < colliderList.size(); i++)
 	{
-		// fo4-anatomy (12-24): the collider's skeleton once, not once per sphere (the same walk up, every sphere)
-		auto skeletonObj = colliderList[i].CollisionObject;
-		skeletonFound = false;
-		while (G::Parent(skeletonObj))
-		{
-			if (G::NameIs(G::Parent(skeletonObj), "skeleton.nif")) {
-				skeletonObj = G::Parent(skeletonObj);
-				skeletonFound = true;
-				//logger.Info("Skeleton found!\n");
-				break;
-			}
-			skeletonObj = G::Parent(skeletonObj);
-		}
-		if (skeletonFound == false) {
-			continue;
-		}
 		for (int j = 0; j < colliderList[i].collisionSpheres.size(); j++)
 		{
+			auto skeletonObj = colliderList[i].CollisionObject;
+			skeletonFound = false;
+			while (G::Parent(skeletonObj))
+			{
+				if (G::NameIs(G::Parent(skeletonObj), "skeleton.nif")) {
+					skeletonObj = G::Parent(skeletonObj);
+					skeletonFound = true;
+					//logger.Info("Skeleton found!\n");
+					break;
+				}
+				skeletonObj = G::Parent(skeletonObj);
+			}
+			if (skeletonFound == false) {
+				continue;
+			}
+
 			colliderList[i].collisionSpheres[j].worldPos = G::World(colliderList[i].CollisionObject).pos
 														+ G::Local(skeletonObj).rot.Transpose()
 														* colliderList[i].collisionSpheres[j].offset;

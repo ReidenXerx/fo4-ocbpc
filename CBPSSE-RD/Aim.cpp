@@ -1556,13 +1556,23 @@ std::string AimChainWhy(Actor* a)
 	NiAVObject* underRoot = Find(root3d, chainNames.front());
 	std::string why = std::string("3D '") + root3d->name.c_str() + "', Pelvis " + (pelvis ? "found" : "MISSING") + ", " +
 	                  chainNames.front() + (underPelvis ? " under Pelvis" : underRoot ? " under the root only" : " MISSING");
+	// a node's path up to the 3D, nearest parent first, with its child count (a worn or attached model's copy shows
+	// its own nodes on the way up)
+	auto path = [&](NiAVObject* o) {
+		std::string p;
+		for (int hops = 0; o && hops < 12; hops++, o = G::Parent(o)) {
+			const NiNode* nd = o->IsNode();
+			p += std::string(hops ? " < " : "") + o->name.c_str() + (nd ? "/" + std::to_string(nd->children.size()) : "");
+		}
+		return p;
+	};
 	NiAVObject* first = underPelvis ? underPelvis : underRoot;
 	if (first) {
-		NiAVObject* parent = G::Parent(first);
-		why += std::string(" (parent '") + (parent ? parent->name.c_str() : "none") + "')";
+		why += " (" + path(first) + ")";
 		for (size_t k = 1; k < chainNames.size(); k++)
 			if (!Find(first, chainNames[k])) {
-				why += ", " + chainNames[k] + " not below it" + (Find(root3d, chainNames[k]) ? " (elsewhere in the 3D)" : "");
+				NiAVObject* other = Find(root3d, chainNames[k]);
+				why += ", " + chainNames[k] + " not below it" + (other ? " but at " + path(other) : std::string(", nor in the 3D"));
 				break;
 			}
 	}
